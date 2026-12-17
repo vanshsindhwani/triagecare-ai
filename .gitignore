@@ -27,6 +27,17 @@ dist-ssr
 .aistudio
 .aistudio/*
 
+# Environment & secret files
+.env
+.env.*
+!.env.example
+.envrc
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+
 # Data stores & runtime files
 data_store.json
 *.db

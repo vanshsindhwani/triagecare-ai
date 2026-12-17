@@ -1,5 +1,6 @@
+import "dotenv/config";
 import express, { Request, Response } from "express";
-import cors from "cors";
+import cors, { type CorsOptions } from "cors";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -8,18 +9,120 @@ import { Server as SocketIOServer } from "socket.io";
 import { connectToDatabase, isMongoConnected } from "./src/db/mongodb";
 import { triagePatientSymptoms } from "./src/triageEngine";
 
+const DEFAULT_PORT = 3000;
+const VITE_DEV_PORT = 3000;
+
+export function parsePort(rawPort: string | undefined): number {
+  if (rawPort === undefined || rawPort.trim() === "") {
+    return DEFAULT_PORT;
+  }
+
+  const trimmed = rawPort.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    throw new Error(
+      `Invalid PORT configuration: "${rawPort}". PORT must be an integer between 1 and 65535.`
+    );
+  }
+
+  const parsed = Number(trimmed);
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
+    throw new Error(
+      `Invalid PORT configuration: "${rawPort}". PORT must be an integer between 1 and 65535.`
+    );
+  }
+
+  return parsed;
+}
+
+export function parseCorsOrigins(
+  rawOrigins: string | undefined,
+  nodeEnv: string | undefined,
+  serverPort: number
+): string[] {
+  const isProduction = nodeEnv === "production";
+  const allowed = new Set<string>();
+
+  if (!isProduction) {
+    // Allow local Vite development frontend origin (vite.config.js port 3000)
+    // and the active local server port if PORT is customized.
+    allowed.add(`http://localhost:${VITE_DEV_PORT}`);
+    allowed.add(`http://127.0.0.1:${VITE_DEV_PORT}`);
+    allowed.add(`http://localhost:${serverPort}`);
+    allowed.add(`http://127.0.0.1:${serverPort}`);
+  }
+
+  if (rawOrigins !== undefined && rawOrigins.trim() !== "") {
+    for (const entry of rawOrigins.split(",")) {
+      const trimmed = entry.trim();
+      if (!trimmed) continue;
+
+      if (trimmed === "*" || trimmed.includes("*")) {
+        throw new Error(
+          `Invalid CORS_ORIGINS configuration: wildcard origin "${trimmed}" is not allowed.`
+        );
+      }
+
+      let parsed: URL;
+      try {
+        parsed = new URL(trimmed);
+      } catch {
+        throw new Error(
+          `Invalid CORS_ORIGINS entry: "${trimmed}". Each origin must be a valid http:// or https:// URL.`
+        );
+      }
+
+      if (
+        (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+        parsed.pathname !== "/" ||
+        parsed.search !== "" ||
+        parsed.hash !== "" ||
+        parsed.username !== "" ||
+        parsed.password !== ""
+      ) {
+        throw new Error(
+          `Invalid CORS_ORIGINS entry: "${trimmed}". Provide exact origins only (scheme, host, and optional port).`
+        );
+      }
+
+      allowed.add(parsed.origin);
+    }
+  }
+
+  return Array.from(allowed);
+}
+
+let PORT: number;
+let ALLOWED_CORS_ORIGINS: string[];
+try {
+  PORT = parsePort(process.env.PORT);
+  ALLOWED_CORS_ORIGINS = parseCorsOrigins(
+    process.env.CORS_ORIGINS,
+    process.env.NODE_ENV,
+    PORT
+  );
+} catch (err) {
+  console.error(err instanceof Error ? err.message : String(err));
+  process.exit(1);
+}
+
+const corsOptions: CorsOptions = {
+  origin: ALLOWED_CORS_ORIGINS,
+  methods: ["GET", "HEAD", "PUT", "PATCH", "POST", "DELETE", "OPTIONS"],
+  allowedHeaders: ["Content-Type", "Authorization"],
+  credentials: false,
+  optionsSuccessStatus: 204,
+};
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
 const httpServer = http.createServer(app);
 const io = new SocketIOServer(httpServer, {
-  cors: { origin: "*" },
+  cors: corsOptions,
 });
 
-const PORT = 3000;
-
-app.use(cors());
+app.use(cors(corsOptions));
 app.use(express.json());
 
 // Persistent database path
